@@ -1,0 +1,95 @@
+name: Organize repository data
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  organize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Organize spreadsheet files
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import shutil
+
+          spreadsheet_suffixes = {".xlsx", ".xls", ".xlsm", ".csv", ".tsv"}
+          moved = []
+
+          for source in sorted(Path(".").iterdir(), key=lambda path: path.name.lower()):
+              if not source.is_file() or source.suffix.lower() not in spreadsheet_suffixes:
+                  continue
+
+              normalized_name = re.sub(r"\s+", "_", source.name.strip())
+              figure_match = re.match(r"(?i)^Figure[\s_-]*(S?\d+)", source.stem)
+
+              if figure_match:
+                  figure_id = figure_match.group(1).upper()
+                  parent = (
+                      Path("supplementary_figures")
+                      if figure_id.startswith("S")
+                      else Path("main_figures")
+                  )
+                  destination = parent / f"Figure_{figure_id}" / normalized_name
+              else:
+                  destination = Path("supplementary_tables") / normalized_name
+
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              if destination.exists():
+                  raise RuntimeError(f"Destination already exists: {destination}")
+
+              shutil.move(str(source), str(destination))
+              moved.append((source.name, destination.as_posix()))
+
+          Path("supplementary_tables").mkdir(exist_ok=True)
+
+          supplementary_readme = Path("supplementary_tables/README.md")
+          if not supplementary_readme.exists():
+              supplementary_readme.write_text(
+                  "# Supplementary tables\n\n"
+                  "All supplementary table files for the manuscript are stored together in this directory.\n",
+                  encoding="utf-8",
+              )
+
+          repository_readme = Path("README.md")
+          if not repository_readme.exists():
+              repository_readme.write_text(
+                  "# SERPINE2 ovarian fertility data\n\n"
+                  "Supporting source data for the manuscript:\n\n"
+                  "*Conserved SERPINE2 Function Maintains Ovarian Estrogen Production to Support Fertility in Goats and Mice*\n\n"
+                  "## Repository structure\n\n"
+                  "- `main_figures/Figure_<number>/`: source data for main figures\n"
+                  "- `supplementary_figures/Figure_S<number>/`: source data for supplementary figures\n"
+                  "- `supplementary_tables/`: all supplementary tables\n\n"
+                  "File names retain the manuscript figure and panel identifiers; spaces are normalized to underscores.\n",
+                  encoding="utf-8",
+              )
+
+          if not moved:
+              raise RuntimeError("No root-level spreadsheet files were found.")
+
+          print(f"Moved {len(moved)} spreadsheet files.")
+          for old, new in moved:
+              print(f"{old} -> {new}")
+          PY
+
+      - name: Commit organized structure
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Organize source data by figure and table"
+          git push
